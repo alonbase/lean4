@@ -34,11 +34,43 @@ namespace Parse
 
 open Std.Internal.Parsec Std.Internal.Parsec.String Lean
 
+/--
+The objects of one kind bound so far, by export index. `LeanExport.Basic` numbers each kind densely
+and in order, so those objects live in an `Array`, without a hash map entry per object. An index
+that does not extend that dense prefix (a sparse or out-of-order export) goes to the `HashMap`
+instead, so indices in any order and with gaps are accepted.
+
+Invariant: every key of `sparse` is at least `dense.size`. An index only enters `sparse` when it is
+neither bound nor equal to `dense.size`, and `dense` only grows by an index that is not in `sparse`,
+so it never grows past a key of `sparse`.
+-/
+structure IdTable (α : Type) where
+  dense : Array α := #[]
+  sparse : Std.HashMap Nat α := {}
+
+namespace IdTable
+
+@[inline]
+def get? (t : IdTable α) (i : Nat) : Option α :=
+  if h : i < t.dense.size then some t.dense[i] else t.sparse[i]?
+
+@[inline]
+def contains (t : IdTable α) (i : Nat) : Bool :=
+  i < t.dense.size || t.sparse.contains i
+
+/-- Binds `i`, which must not be bound yet. -/
+@[inline]
+def insert (t : IdTable α) (i : Nat) (x : α) : IdTable α :=
+  match t with
+  | ⟨dense, sparse⟩ => if i == dense.size then ⟨dense.push x, sparse⟩ else ⟨dense, sparse.insert i x⟩
+
+end IdTable
+
 structure State where
   stream : IO.FS.Stream
-  nameMap : Std.HashMap Nat Lean.Name := { (0, .anonymous) }
-  levelMap : Std.HashMap Nat Lean.Level := { (0, .zero) }
-  exprMap : Std.HashMap Nat Lean.Expr := {}
+  nameMap : IdTable Lean.Name := { dense := #[.anonymous] }
+  levelMap : IdTable Lean.Level := { dense := #[.zero] }
+  exprMap : IdTable Lean.Expr := {}
   recursorRuleMap : Std.HashMap Nat Lean.RecursorRule := {}
   constMap : Std.HashMap Lean.Name Lean.ConstantInfo := {}
   constOrder : Array Lean.Name := #[]
@@ -54,7 +86,7 @@ def fail (msg : String) : M α :=
 
 @[inline]
 def getName (nidx : Nat) : M Lean.Name := do
-  let some n := (← get).nameMap[nidx]? | fail s!"Name not found {nidx}"
+  let some n := (← get).nameMap.get? nidx | fail s!"Name not found {nidx}"
   return n
 
 @[inline]
@@ -65,7 +97,7 @@ def addName (nidx : Nat) (n : Lean.Name) : M Unit := do
 
 @[inline]
 def getLevel (uidx : Nat) : M Lean.Level := do
-  let some l := (← get).levelMap[uidx]? | fail s!"Level not found {uidx}"
+  let some l := (← get).levelMap.get? uidx | fail s!"Level not found {uidx}"
   return l
 
 @[inline]
@@ -76,7 +108,7 @@ def addLevel (uidx : Nat) (l : Lean.Level) : M Unit := do
 
 @[inline]
 def getExpr (eidx : Nat) : M Lean.Expr := do
-  let some e := (← get).exprMap[eidx]? | fail s!"Expr not found {eidx}"
+  let some e := (← get).exprMap.get? eidx | fail s!"Expr not found {eidx}"
   return e
 
 @[inline]
